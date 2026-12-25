@@ -1,0 +1,7 @@
+# makepkg leftovers. The Lenovo installer and the built packages contain Lenovo files: never commit them.
+/src/
+/pkg/
+/synaTudor/
+*.exe
+*.pkg.tar.*
+*.log

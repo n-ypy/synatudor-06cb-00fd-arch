@@ -1,0 +1,56 @@
+diff --git a/libtudor/src/winapi/module.c b/libtudor/src/winapi/module.c
+index b2ffec2..057ccdd 100644
+--- a/libtudor/src/winapi/module.c
++++ b/libtudor/src/winapi/module.c
+@@ -247,6 +247,13 @@ WINAPI(DispatchMessageW)
+ __winfnc void PostQuitMessage(int code) { (void)code; }
+ WINAPI(PostQuitMessage)
+ 
++/* The driver only posts WM_QUIT to its notification thread on shutdown, then waits for it.
++ * GetMessageW above already returns 0, so that thread's loop has ended by itself. */
++__winfnc int PostThreadMessageW(DWORD thread_id, unsigned int msg, unsigned long long wp, long long lp) {
++    (void)thread_id;(void)msg;(void)wp;(void)lp; return 1;
++}
++WINAPI(PostThreadMessageW)
++
+ __winfnc HANDLE RegisterDeviceNotificationW(HANDLE recipient, void *filter, DWORD flags) {
+     (void)recipient;(void)filter;(void)flags; return (HANDLE)(uintptr_t)1;
+ }
+diff --git a/libtudor/src/winapi/thread.c b/libtudor/src/winapi/thread.c
+index 8b5f2a9..3c05045 100644
+--- a/libtudor/src/winapi/thread.c
++++ b/libtudor/src/winapi/thread.c
+@@ -133,4 +133,12 @@ WINAPI(ResumeThread)
+ __winfnc void ExitThread(DWORD exit_code) {
+     pthread_exit((void*) (uintptr_t) exit_code);
+ }
+-WINAPI(ExitThread)
+\ No newline at end of file
++WINAPI(ExitThread)
++
++/* The MSVC runtime ends _beginthreadex threads through this once GetModuleHandleExW(FROM_ADDRESS)
++ * succeeds. That call doesn't take a module reference here, so there is none to drop: only end the thread. */
++__winfnc void FreeLibraryAndExitThread(HANDLE module, DWORD exit_code) {
++    (void) module;
++    pthread_exit((void*) (uintptr_t) exit_code);
++}
++WINAPI(FreeLibraryAndExitThread)
+diff --git a/libtudor/src/winapi/wdf/object.c b/libtudor/src/winapi/wdf/object.c
+index 549bf17..bac98e3 100644
+--- a/libtudor/src/winapi/wdf/object.c
++++ b/libtudor/src/winapi/wdf/object.c
+@@ -103,7 +103,13 @@ void wdf_destroy_obj_list(struct wdf_object_list *list) {
+     cant_fail_ret(pthread_rwlock_wrlock(&list->lock));
+ 
+     list->dead = true;
+-    while(list->head) winwdf_destroy_object(list->head);
++    while(list->head) {
++        //wdf_cleanup_obj doesn't unlink from a dead list, so do it here - otherwise the head is freed twice
++        struct wdf_object *obj = list->head;
++        list->head = obj->next;
++        if(list->head) list->head->prev = NULL;
++        winwdf_destroy_object(obj);
++    }
+ 
+     cant_fail_ret(pthread_rwlock_unlock(&list->lock));
+ 
